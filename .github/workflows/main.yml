@@ -32,19 +32,22 @@ jobs:
           echo "CONFIG_HZ=300" >> $CFG
           echo "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y" >> $CFG
 
-      - name: Build - Direct Make, Kernel Dir = Root
-        run: |
+            - name: Build - Direct Make, Kernel Dir = Root
+            run: |
           set -e
           export ARCH=arm64
           export PATH=$GITHUB_WORKSPACE/clang/bin:$PATH
-          pwd
-          ls scripts/kconfig/merge_config.sh
-          # 1. Base GKI dulu
+          # 1. Bersihin dulu biar gak protes "source tree is not clean"
+          make ARCH=arm64 mrproper || true
+          rm -rf out .config
+          # 2. Base GKI dulu
           make O=out ARCH=arm64 gki_defconfig
-          # 2. Gabungin config creek - INI YANG BENER, dari ROOT, bukan dari ./arch/arm64
-          ./scripts/kconfig/merge_config.sh -m out/.config arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/vendor/creek_consolidate.config
+          # 3. Gabungin creek - KUNCINYA: pake KCONFIG_CONFIG biar nulisnya ke out/.config, bukan ke root
+          KCONFIG_CONFIG=out/.config ./scripts/kconfig/merge_config.sh -m out/.config arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/vendor/creek_consolidate.config
+          # 4. Pastiin gak ada .config nyangkut di root
+          rm -f .config
           make O=out ARCH=arm64 olddefconfig
-          # 3. Build Image
+          # 5. Build Image
           make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- Image.gz-dtb
           echo "=== CEK HASIL ==="
           ls -lh out/arch/arm64/boot/Image*
@@ -53,7 +56,7 @@ jobs:
             exit 1
           fi
           echo "✅ IMAGE KETEMU!"
-
+      
       - name: Pack AnyKernel3
         run: |
           IMG=$(find out -name "Image.gz-dtb" | head -1)
