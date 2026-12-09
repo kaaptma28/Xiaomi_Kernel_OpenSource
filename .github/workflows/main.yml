@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout creek-v-oss
         uses: actions/checkout@v4
@@ -38,6 +38,8 @@ jobs:
           set -e
           export ARCH=arm64
           export PATH=$GITHUB_WORKSPACE/clang/bin:$PATH
+          export HOSTCC=gcc
+          export HOSTCXX=g++
           make ARCH=arm64 mrproper || true
           rm -rf out .config
           make O=out ARCH=arm64 gki_defconfig
