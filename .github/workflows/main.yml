@@ -1,4 +1,4 @@
-name: Build Creek OC AMAN V2
+name: Build Creek OC AMAN V3
 
 on:
   workflow_dispatch:
@@ -23,61 +23,41 @@ jobs:
           curl -LSs -o antman "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman"
           chmod +x antman && ./antman -S && cd ..
 
-      - name: Cek Struktur Repo - Cari build.sh yang bener
-        run: |
-          echo "=== ROOT ==="
-          ls -la
-          echo "=== CARI build.sh ==="
-          find . -maxdepth 3 -name "build.sh" | head -20
-          echo "=== CARI build.config.msm.creek ==="
-          find . -name "build.config.msm.creek" | head -5
-          echo "=== CARI msm-kernel ==="
-          ls -la msm-kernel/ 2>/dev/null | head -30 || echo "gak ada folder msm-kernel"
-
       - name: PATCH OC AMAN
         run: |
-          CFG=$(find . -name "creek_GKI.config" | head -1)
-          echo "Config ketemu di: $CFG"
+          ls arch/arm64/configs/vendor/ | grep creek
+          CFG="arch/arm64/configs/vendor/creek_GKI.config"
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE_O3=y" >> $CFG
           echo "CONFIG_HZ_300=y" >> $CFG
           echo "CONFIG_HZ=300" >> $CFG
+          echo "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y" >> $CFG
 
-      - name: Build - Cara Bener MSM
+      - name: Build - Direct Make, Kernel Dir = Root
         run: |
           set -e
           export ARCH=arm64
           export PATH=$GITHUB_WORKSPACE/clang/bin:$PATH
-          # Cari dimana build.sh yang bener
-          BUILD_SH=$(find . -maxdepth 3 -name "build.sh" | head -1)
-          echo "Pake build.sh: $BUILD_SH"
-          if [ -z "$BUILD_SH" ]; then
-            echo "❌ build.sh GAK KETEMU, fallback ke make langsung"
-            # Fallback: merge GKI + creek config
-            KDIR=$(find . -name "creek_GKI.config" | head -1 | xargs dirname | xargs dirname | xargs dirname)
-            echo "Kernel dir: $KDIR"
-            cd $KDIR
-            ./scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/vendor/creek_consolidate.config
-            make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- Image.gz-dtb
-          else
-            DIR=$(dirname $BUILD_SH)
-            echo "Build dari dir: $DIR"
-            cd $DIR
-            export VARIANT=consolidate
-            export MSM_ARCH=creek
-            bash build.sh --skip-abl
-          fi
+          pwd
+          ls scripts/kconfig/merge_config.sh
+          # 1. Base GKI dulu
+          make O=out ARCH=arm64 gki_defconfig
+          # 2. Gabungin config creek - INI YANG BENER, dari ROOT, bukan dari ./arch/arm64
+          ./scripts/kconfig/merge_config.sh -m out/.config arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/vendor/creek_consolidate.config
+          make O=out ARCH=arm64 olddefconfig
+          # 3. Build Image
+          make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- Image.gz-dtb
           echo "=== CEK HASIL ==="
-          find . -name "Image.gz-dtb" -o -name "Image" | head -5
-          # FAIL FAST: kalo Image gak ada, langsung merah, jangan lanjut packing kosong
-          if ! find . -name "Image.gz-dtb" | grep -q .; then
-            echo "❌ IMAGE GAK KETEMU, BUILD GAGAL BENERAN"
+          ls -lh out/arch/arm64/boot/Image*
+          if [ ! -f out/arch/arm64/boot/Image.gz-dtb ] && [ ! -f out/arch/arm64/boot/Image ]; then
+            echo "❌ IMAGE GAK KETEMU"
             exit 1
           fi
           echo "✅ IMAGE KETEMU!"
 
       - name: Pack AnyKernel3
         run: |
-          IMG=$(find . -name "Image.gz-dtb" | head -1)
+          IMG=$(find out -name "Image.gz-dtb" | head -1)
+          if [ -z "$IMG" ]; then IMG=$(find out -name "Image" | head -1); fi
           echo "Image: $IMG"
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           cp $IMG AnyKernel3/
@@ -85,10 +65,8 @@ jobs:
           zip -r9 ../Neko-Creek-OC-AMAN.zip * -x .git* README.md
           cd ..
           ls -lh Neko-Creek-OC-AMAN.zip
-          # Kalo masih dibawah 10MB, berarti masih kosong, gagalkan
           SIZE=$(stat -c%s Neko-Creek-OC-AMAN.zip)
-          echo "Size: $SIZE"
-          if [ $SIZE -lt 10000000 ]; then echo "❌ ZIP KEKELICAN, MASIH KOSONG"; exit 1; fi
+          if [ $SIZE -lt 10000000 ]; then echo "❌ ZIP MASIH KOSONG"; exit 1; fi
 
       - name: Upload
         uses: actions/upload-artifact@v4
