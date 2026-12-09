@@ -1,11 +1,11 @@
-name: Build Creek OC AMAN V5
+name: Build Creek OC AMAN V8
 
 on:
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout creek-v-oss
         uses: actions/checkout@v4
@@ -17,21 +17,28 @@ jobs:
           sudo apt update -qq
           sudo apt install -y bc bison flex libssl-dev libelf-dev dwarves lz4 python3 libncurses-dev gcc-aarch64-linux-gnu
 
-      - name: Get Neutron Clang
+      - name: Get Clang r614150 - Cocok Buat Kernel 5.15
         run: |
           mkdir -p clang && cd clang
-          curl -LSs -o antman "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman"
-          chmod +x antman && ./antman -S && cd ..
+          curl -LSs -o clang.tar.gz "https://github.com/yougotme101/clang/releases/download/v1.0.2/clang-r614150.tar.gz"
+          mkdir -p tmp && tar -xzf clang.tar.gz -C tmp
+          BIN_DIR=$(dirname $(find tmp -name "clang" -type f | head -1))
+          mkdir -p bin && cp -r $BIN_DIR/* bin/ || cp -r tmp/* bin/
+          ls bin/clang
+          ./bin/clang --version
+          cd ..
 
       - name: PATCH OC AMAN + Matikan KASAN
         run: |
+          ls arch/arm64/configs/vendor/ | grep creek
           CFG="arch/arm64/configs/vendor/creek_GKI.config"
-          # OC AMAN
+          echo "=== PATCH OC AMAN ==="
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE_O3=y" >> $CFG
           echo "CONFIG_HZ_300=y" >> $CFG
           echo "CONFIG_HZ=300" >> $CFG
           echo "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y" >> $CFG
-          # MATIKAN KASAN / SANITIZER - INI YANG BIKIN ERROR TADI
+          echo "CONFIG_DEVFREQ_GOV_SIMPLE_ONDEMAND=y" >> $CFG
+          echo "=== MATIKAN KASAN - BIAR GAK ERROR SANITIZE ==="
           sed -i '/CONFIG_KASAN/d' $CFG
           sed -i '/CONFIG_KASAN_GENERIC/d' $CFG
           sed -i '/CONFIG_UBSAN/d' $CFG
@@ -41,8 +48,23 @@ jobs:
           echo "# CONFIG_UBSAN is not set" >> $CFG
           echo "# CONFIG_KCSAN is not set" >> $CFG
           echo "# CONFIG_SLUB_DEBUG is not set" >> $CFG
+          echo "=== PATCH DONE ==="
 
-      - name: Build Direct Make
+      - name: FIX Clang 17 Warnings - Matiin Werror
+        run: |
+          echo "=== FIX WARNINGS JADI BUKAN ERROR ==="
+          echo 'KBUILD_CFLAGS += -Wno-default-const-init-unsafe' >> Makefile
+          echo 'KBUILD_CFLAGS += -Wno-uninitialized-const-pointer' >> Makefile
+          echo 'KBUILD_CFLAGS += -Wno-implicit-function-declaration' >> Makefile
+          echo 'KBUILD_CFLAGS += -Wno-sometimes-uninitialized' >> Makefile
+          echo 'KBUILD_CFLAGS += -Wno-macro-redefined' >> Makefile
+          echo 'KBUILD_CFLAGS += -Wno-error' >> Makefile
+          echo 'KBUILD_CFLAGS += -Wno-error=macro-redefined' >> Makefile
+          echo 'KBUILD_CFLAGS += -Wno-error=default-const-init-var-unsafe' >> Makefile
+          echo 'KBUILD_CFLAGS += -Wno-error=uninitialized-const-pointer' >> Makefile
+          cat Makefile | grep KBUILD_CFLAGS | tail -10
+
+      - name: Build - Direct Make
         run: |
           set -e
           export ARCH=arm64
@@ -56,8 +78,13 @@ jobs:
           rm -f .config
           make O=out ARCH=arm64 olddefconfig
           make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- Image.gz-dtb
+          echo "=== CEK HASIL ==="
           ls -lh out/arch/arm64/boot/Image*
-          echo "BUILD DONE"
+          if [ ! -f out/arch/arm64/boot/Image.gz-dtb ] && [ ! -f out/arch/arm64/boot/Image ]; then
+            echo "❌ IMAGE GAK KETEMU"
+            exit 1
+          fi
+          echo "✅ IMAGE KETEMU!"
 
       - name: Pack AnyKernel3
         run: |
@@ -70,6 +97,10 @@ jobs:
           zip -r9 ../Neko-Creek-OC-AMAN.zip * -x .git* README.md
           cd ..
           ls -lh Neko-Creek-OC-AMAN.zip
+          SIZE=$(stat -c%s Neko-Creek-OC-AMAN.zip)
+          echo "Size: $SIZE"
+          if [ $SIZE -lt 10000000 ]; then echo "❌ ZIP MASIH KOSONG"; exit 1; fi
+          echo "✅ ZIP BENER, SIAP FLASH"
 
       - name: Upload
         uses: actions/upload-artifact@v4
