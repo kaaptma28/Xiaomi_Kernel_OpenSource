@@ -90,14 +90,12 @@ jobs:
           rm -rf common
           rm -rf prebuilts/clang/host/linux-x86/clang-3289846
           rm -rf prebuilts/clang/host/linux-x86/clang-stable
-          # Pakai clang bawaan ACK, jangan ganti-ganti lagi
           sed -i \
            -e 's/^BRANCH=.*/BRANCH=android13-5.15/' \
            -e 's/^CLANG_VERSION=.*/CLANG_VERSION=r450784e/' \
           ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.constants
-          # Defconfig Creek - INI KUNCINYA, bukan gki_defconfig
           sed -i '/^DEFCONFIG=/d' ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
-          echo 'DEFCONFIG=creek_GKI.config' >> ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
+          echo 'DEFCONFIG=vendor/creek_GKI.config' >> ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
           sed -i '/^POST_DEFCONFIG_CMDS="check_defconfig"/d' ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
           sed -i \
            -e '/^KMI_SYMBOL_LIST_STRICT_MODE=/d' \
@@ -117,7 +115,6 @@ jobs:
           if [ -n "${{ github.event.inputs.localVersion }}" ]; then
             echo "CONFIG_LOCALVERSION=\"${{ github.event.inputs.localVersion }}\"" >> "$CONFIG_FILE"
           fi
-          # --- OC AMAN: CPU Anti-Throttle + GPU 1400 + Thermal 95C ---
           echo "=== OC AMAN CREEK ==="
           echo "CPU BIG 2803 tahan lama, LITTLE 1900 agresif, GPU 1260 -> 1400"
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE_O3=y" >> "$CONFIG_FILE"
@@ -128,7 +125,6 @@ jobs:
           echo "CONFIG_KALLSYMS=y" >> "$CONFIG_FILE"
           echo "CONFIG_TMPFS_XATTR=y" >> "$CONFIG_FILE"
           echo "CONFIG_TMPFS_POSIX_ACL=y" >> "$CONFIG_FILE"
-          # Matikan KASAN - biar gak error __SANITIZE_ADDRESS__ lagi
           sed -i '/CONFIG_KASAN/d' "$CONFIG_FILE"
           sed -i '/CONFIG_UBSAN/d' "$CONFIG_FILE"
           sed -i '/CONFIG_KCSAN/d' "$CONFIG_FILE"
@@ -147,6 +143,16 @@ jobs:
           echo 'KBUILD_CFLAGS += -Wno-macro-redefined' >> Makefile
           echo 'KBUILD_CFLAGS += -Wno-error' >> Makefile
 
+      - name: "FIX Defconfig Creek - Copy ke tempat yang dicari build.sh"
+        working-directory: ./${{ env.kernelDir }}/${{ env.kernelName }}
+        run: |
+          ls arch/arm64/configs/vendor/ | grep creek
+          cp arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/creek_GKI.config
+          cp arch/arm64/configs/vendor/creek_consolidate.config arch/arm64/configs/creek_consolidate.config || true
+          cp arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/vendor_creek_GKI.config || true
+          ls -lh arch/arm64/configs/creek*.config
+          echo "✅ Defconfig udah di tempat yang bener"
+
       - name: "🔧 Setup ReSukiSU + SUSFS"
         if: matrix.variant == 'ksu'
         working-directory: ./${{ env.kernelDir }}/${{ env.kernelName }}
@@ -154,7 +160,6 @@ jobs:
           rm -rf ./KernelSU ./drivers/kernelsu
           curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash -s main
           git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
-          # Fake patch biar SUSFS nempel
           if grep -q '^#include <trace/hooks/blk.h>$' fs/namespace.c; then sed -i '/^#include <trace\/hooks\/blk.h>$/d' fs/namespace.c; fi
           if grep -q '^#include <trace/hooks/mm.h>$' fs/proc/task_mmu.c; then sed -i '/^#include <trace\/hooks\/mm.h>$/d' fs/proc/task_mmu.c; fi
           SUSFS_KERNEL_PATCH="susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch"
@@ -179,6 +184,7 @@ jobs:
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           CONFIG_KSU_SUSFS_SUS_MAP=y
           EOF
+          cp "$CONFIG_FILE" arch/arm64/configs/creek_GKI.config
           if grep -q '^#include "internal.h"$' fs/namespace.c; then sed -i '/^#include "internal.h"$/a #include <trace/hooks/blk.h>' fs/namespace.c; fi
           if grep -q '^#include <linux/pkeys.h>$' fs/proc/task_mmu.c; then sed -i '/^#include <linux\/pkeys.h>$/a #include <trace/hooks/mm.h>' fs/proc/task_mmu.c; fi
           echo "🎉 ReSukiSU + SUSFS done"
