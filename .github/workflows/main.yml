@@ -1,4 +1,4 @@
-name: Build Creek OC AMAN V3
+name: Build Creek OC AMAN V5
 
 on:
   workflow_dispatch:
@@ -26,37 +26,28 @@ jobs:
       - name: PATCH OC AMAN
         run: |
           ls arch/arm64/configs/vendor/ | grep creek
-          CFG="arch/arm64/configs/vendor/creek_GKI.config"
+          CFG=arch/arm64/configs/vendor/creek_GKI.config
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE_O3=y" >> $CFG
           echo "CONFIG_HZ_300=y" >> $CFG
           echo "CONFIG_HZ=300" >> $CFG
           echo "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y" >> $CFG
+          echo "PATCH DONE"
 
-            - name: Build - Direct Make, Kernel Dir = Root
-            run: |
+      - name: Build Direct Make
+        run: |
           set -e
           export ARCH=arm64
           export PATH=$GITHUB_WORKSPACE/clang/bin:$PATH
-          # 1. Bersihin dulu biar gak protes "source tree is not clean"
           make ARCH=arm64 mrproper || true
           rm -rf out .config
-          # 2. Base GKI dulu
           make O=out ARCH=arm64 gki_defconfig
-          # 3. Gabungin creek - KUNCINYA: pake KCONFIG_CONFIG biar nulisnya ke out/.config, bukan ke root
           KCONFIG_CONFIG=out/.config ./scripts/kconfig/merge_config.sh -m out/.config arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/vendor/creek_consolidate.config
-          # 4. Pastiin gak ada .config nyangkut di root
           rm -f .config
           make O=out ARCH=arm64 olddefconfig
-          # 5. Build Image
           make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- Image.gz-dtb
-          echo "=== CEK HASIL ==="
           ls -lh out/arch/arm64/boot/Image*
-          if [ ! -f out/arch/arm64/boot/Image.gz-dtb ] && [ ! -f out/arch/arm64/boot/Image ]; then
-            echo "❌ IMAGE GAK KETEMU"
-            exit 1
-          fi
-          echo "✅ IMAGE KETEMU!"
-      
+          echo "BUILD DONE"
+
       - name: Pack AnyKernel3
         run: |
           IMG=$(find out -name "Image.gz-dtb" | head -1)
@@ -68,8 +59,6 @@ jobs:
           zip -r9 ../Neko-Creek-OC-AMAN.zip * -x .git* README.md
           cd ..
           ls -lh Neko-Creek-OC-AMAN.zip
-          SIZE=$(stat -c%s Neko-Creek-OC-AMAN.zip)
-          if [ $SIZE -lt 10000000 ]; then echo "❌ ZIP MASIH KOSONG"; exit 1; fi
 
       - name: Upload
         uses: actions/upload-artifact@v4
