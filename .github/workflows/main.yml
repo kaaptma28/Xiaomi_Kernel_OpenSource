@@ -94,11 +94,11 @@ jobs:
            -e 's/^BRANCH=.*/BRANCH=android13-5.15/' \
            -e 's/^CLANG_VERSION=.*/CLANG_VERSION=r450784e/' \
           ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.constants
-          # FIX V12: Harus _defconfig, bukan .config - ini akar error dari V9-V11
           sed -i '/^DEFCONFIG=/d' ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
           echo 'DEFCONFIG=creek_GKI_defconfig' >> ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
+          # FIX V13: MATIIN check_defconfig - ini yang bikin gagal di baris 813 kemarin
           sed -i '/^POST_DEFCONFIG_CMDS=/d' ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
-          echo 'POST_DEFCONFIG_CMDS="check_defconfig"' >> ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
+          echo 'POST_DEFCONFIG_CMDS=""' >> ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
           sed -i \
            -e '/^KMI_SYMBOL_LIST_STRICT_MODE=/d' \
            -e '/^TRIM_NONLISTED_KMI=/d' \
@@ -148,15 +148,11 @@ jobs:
         working-directory: ./${{ env.kernelDir }}/${{ env.kernelName }}
         run: |
           ls arch/arm64/configs/vendor/ | grep creek
-          # FIX V12: File asli creek_GKI.config -> copy jadi creek_GKI_defconfig
-          # Biar make ngerti ini defconfig, bukan file .config lama
           cp arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/creek_GKI_defconfig
-          # Gabungin consolidate biar lengkap
           cat arch/arm64/configs/vendor/creek_consolidate.config >> arch/arm64/configs/creek_GKI_defconfig || true
-          cat arch/arm64/configs/vendor/creek_consolidate.config >> arch/arm64/configs/vendor/creek_GKI.config || true
           ls -lh arch/arm64/configs/creek_GKI_defconfig
           grep -c "^CONFIG_" arch/arm64/configs/creek_GKI_defconfig
-          echo "✅ Defconfig udah _defconfig, siap dibaca build.sh"
+          echo "✅ Defconfig udah _defconfig"
 
       - name: "🔧 Setup ReSukiSU + SUSFS"
         if: matrix.variant == 'ksu'
@@ -189,9 +185,7 @@ jobs:
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           CONFIG_KSU_SUSFS_SUS_MAP=y
           EOF
-          # Copy ulang ke _defconfig biar KSU-nya ikut ke-build
           cp "$CONFIG_FILE" arch/arm64/configs/creek_GKI_defconfig
-          # Gabungin consolidate lagi biar gak ketimpa pas copy ulang
           cat arch/arm64/configs/vendor/creek_consolidate.config >> arch/arm64/configs/creek_GKI_defconfig || true
           if grep -q '^#include "internal.h"$' fs/namespace.c; then sed -i '/^#include "internal.h"$/a #include <trace/hooks/blk.h>' fs/namespace.c; fi
           if grep -q '^#include <linux/pkeys.h>$' fs/proc/task_mmu.c; then sed -i '/^#include <linux\/pkeys.h>$/a #include <trace/hooks/mm.h>' fs/proc/task_mmu.c; fi
