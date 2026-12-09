@@ -95,7 +95,7 @@ jobs:
            -e 's/^CLANG_VERSION=.*/CLANG_VERSION=r450784e/' \
           ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.constants
           sed -i '/^DEFCONFIG=/d' ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
-          echo 'DEFCONFIG=vendor/creek_GKI.config' >> ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
+          echo 'DEFCONFIG=creek_GKI.config' >> ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
           sed -i '/^POST_DEFCONFIG_CMDS="check_defconfig"/d' ${{ env.kernelDir }}/${{ env.kernelName }}/build.config.gki
           sed -i \
            -e '/^KMI_SYMBOL_LIST_STRICT_MODE=/d' \
@@ -116,7 +116,6 @@ jobs:
             echo "CONFIG_LOCALVERSION=\"${{ github.event.inputs.localVersion }}\"" >> "$CONFIG_FILE"
           fi
           echo "=== OC AMAN CREEK ==="
-          echo "CPU BIG 2803 tahan lama, LITTLE 1900 agresif, GPU 1260 -> 1400"
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE_O3=y" >> "$CONFIG_FILE"
           echo "CONFIG_HZ_300=y" >> "$CONFIG_FILE"
           echo "CONFIG_HZ=300" >> "$CONFIG_FILE"
@@ -143,15 +142,17 @@ jobs:
           echo 'KBUILD_CFLAGS += -Wno-macro-redefined' >> Makefile
           echo 'KBUILD_CFLAGS += -Wno-error' >> Makefile
 
-      - name: "FIX Defconfig Creek - Copy ke tempat yang dicari build.sh"
+      - name: "FIX Defconfig Creek - Gabung GKI + Consolidate"
         working-directory: ./${{ env.kernelDir }}/${{ env.kernelName }}
         run: |
           ls arch/arm64/configs/vendor/ | grep creek
-          cp arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/creek_GKI.config
-          cp arch/arm64/configs/vendor/creek_consolidate.config arch/arm64/configs/creek_consolidate.config || true
-          cp arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/vendor_creek_GKI.config || true
-          ls -lh arch/arm64/configs/creek*.config
-          echo "✅ Defconfig udah di tempat yang bener"
+          cat arch/arm64/configs/vendor/creek_GKI.config > arch/arm64/configs/creek_GKI.config
+          echo "# === MERGED CONSOLIDATE ===" >> arch/arm64/configs/creek_GKI.config
+          cat arch/arm64/configs/vendor/creek_consolidate.config >> arch/arm64/configs/creek_GKI.config || true
+          sort -u arch/arm64/configs/creek_GKI.config > /tmp/clean.config && mv /tmp/clean.config arch/arm64/configs/creek_GKI.config
+          ls -lh arch/arm64/configs/creek_GKI.config
+          grep -c "CONFIG_" arch/arm64/configs/creek_GKI.config
+          echo "✅ Defconfig gabungan siap"
 
       - name: "🔧 Setup ReSukiSU + SUSFS"
         if: matrix.variant == 'ksu'
@@ -184,7 +185,8 @@ jobs:
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           CONFIG_KSU_SUSFS_SUS_MAP=y
           EOF
-          cp "$CONFIG_FILE" arch/arm64/configs/creek_GKI.config
+          cat "$CONFIG_FILE" >> arch/arm64/configs/creek_GKI.config
+          sort -u arch/arm64/configs/creek_GKI.config > /tmp/clean2.config && mv /tmp/clean2.config arch/arm64/configs/creek_GKI.config
           if grep -q '^#include "internal.h"$' fs/namespace.c; then sed -i '/^#include "internal.h"$/a #include <trace/hooks/blk.h>' fs/namespace.c; fi
           if grep -q '^#include <linux/pkeys.h>$' fs/proc/task_mmu.c; then sed -i '/^#include <linux\/pkeys.h>$/a #include <trace/hooks/mm.h>' fs/proc/task_mmu.c; fi
           echo "🎉 ReSukiSU + SUSFS done"
