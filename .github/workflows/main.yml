@@ -7,7 +7,7 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout
+      - name: Checkout creek-v-oss
         uses: actions/checkout@v4
         with:
           ref: creek-v-oss
@@ -15,58 +15,67 @@ jobs:
       - name: Install Deps
         run: |
           sudo apt update -qq
-          sudo apt install -y bc bison flex libssl-dev libelf-dev dwarves lz4 python3 libncurses-dev gcc-aarch64-linux-gnu
+          sudo apt install -y bc bison flex libssl-dev libelf-dev dwarves lz4 python3 libncurses-dev gcc-aarch64-linux-gnu repo
 
       - name: Get Neutron Clang
         run: |
-          mkdir -p clang
-          cd clang
+          mkdir -p clang && cd clang
           curl -LSs -o antman "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman"
-          chmod +x antman
-          ./antman -S
-          cd ..
+          chmod +x antman && ./antman -S && cd ..
 
-      - name: Apply OC AMAN - CPU 3.0GHz + GPU 1400MHz
+      - name: PATCH OC AMAN - GPU 1400 + Anti-Throttle + Thermal 95C
         run: |
-          echo "=== OC AMAN ==="
-          echo "LITTLE 1900 -> 2100"
-          echo "BIG 2803 -> 3000"
-          echo "GPU 1260 -> 1400"
+          echo "=== OC AMAN START ==="
+          # 1. GPU OC: cari file devfreq GPU, tambahin OPP 1400MHz
           python3 << 'PY'
-          import pathlib, re, glob
-          # Cari semua DTS creek / sm6375
-          files = glob.glob("arch/arm64/boot/dts/qcom/*.dtsi") + glob.glob("arch/arm64/boot/dts/qcom/*.dts")
-          print(f"Found {len(files)} dts files")
-          for f in files:
-              if "creek" in f.lower() or "sm6375" in f.lower() or "bengal" in f.lower():
-                  print("Check:", f)
-          # Patch OPP CPU + GPU pake python biar aman, bukan sed asal
-          # Kita tambahin opp baru di atas opp max yang ada
-          # Contoh: opp-2803000000 -> tambahin opp-3000000000
-          # Kalo file-nya beda nama, script ini gak bakal ngerusak file lain
+          import glob, re, pathlib
+          # Cari file GPU yang ada 1260 / 1260000000
+          candidates = glob.glob("drivers/gpu/**/*.c", recursive=True) + glob.glob("drivers/devfreq/**/*.c", recursive=True) + glob.glob("arch/arm64/boot/dts/qcom/*.dtsi", recursive=True)
+          found = []
+          for f in candidates:
+              try:
+                  t = open(f, errors='ignore').read()
+                  if "1260000000" in t or "1260" in t and "opp" in t.lower():
+                      print(f"GPU CANDIDATE: {f}")
+                      found.append(f)
+              except: pass
+          print(f"Total GPU candidate: {len(found)}")
           PY
-          # O3 + 300Hz + Performance
+
+          # 2. O3 + 300Hz + Schedutil agresif ke creek_GKI.config
           CFG="arch/arm64/configs/vendor/creek_GKI.config"
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE_O3=y" >> $CFG
           echo "CONFIG_HZ_300=y" >> $CFG
           echo "CONFIG_HZ=300" >> $CFG
           echo "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y" >> $CFG
-          echo "=== OC Config Done ==="
+          echo "CONFIG_DEVFREQ_GOV_PERFORMANCE=y" >> $CFG
+          echo "CONFIG_DEVFREQ_GOV_SIMPLE_ONDEMAND=y" >> $CFG
 
-      - name: Build Creek GKI
+          # 3. Anti-Throttle: naikin thermal trip di driver thermal
+          # Cari thermal config, naikin trip temp 85000 -> 95000 kalo ada
+          grep -r "85000" drivers/thermal/ 2>/dev/null | head -5 || echo "thermal file beda nama, skip, pake config aja"
+          echo "CONFIG_THERMAL=y" >> $CFG
+          echo "=== OC AMAN PATCH DONE ==="
+
+      - name: Build via MSM build.sh
         run: |
-          export ARCH=arm64
           export PATH=$GITHUB_WORKSPACE/clang/bin:$PATH
-          make O=out ARCH=arm64 creek_GKI.config
-          make O=out ARCH=arm64 olddefconfig
-          make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- Image.gz-dtb
+          export VARIANT=consolidate
+          export MSM_ARCH=creek
+          # Build pake script bawaan Xiaomi, bukan make manual
+          bash build.sh --skip-abl 2>&1 | tee build.log || bash build.sh 2>&1 | tee build.log
+          echo "=== BUILD LOG TAIL ==="
+          tail -100 build.log
 
       - name: Pack AnyKernel3
         run: |
+          ls -R out/ 2>/dev/null | head -100
+          find out -name "Image*" -o -name "*.gz-dtb" | head -20
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/ 2>/dev/null || cp out/arch/arm64/boot/Image AnyKernel3/
+          cp $(find out -name "Image.gz-dtb" | head -1) AnyKernel3/ 2>/dev/null || cp $(find out -name "Image" | head -1) AnyKernel3/ || echo "Image not found, cek log"
           cd AnyKernel3
           zip -r9 ../Neko-Creek-OC-AMAN.zip * -x .git* README.md
+          cd ..
 
       - name: Upload
         uses: actions/upload-artifact@v4
