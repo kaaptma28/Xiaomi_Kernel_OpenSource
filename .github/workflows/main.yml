@@ -1,4 +1,4 @@
-name: Build Creek OC AMAN
+name: Build Creek OC AMAN V2
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ jobs:
       - name: Install Deps
         run: |
           sudo apt update -qq
-          sudo apt install -y bc bison flex libssl-dev libelf-dev dwarves lz4 python3 libncurses-dev gcc-aarch64-linux-gnu repo
+          sudo apt install -y bc bison flex libssl-dev libelf-dev dwarves lz4 python3 libncurses-dev gcc-aarch64-linux-gnu
 
       - name: Get Neutron Clang
         run: |
@@ -23,59 +23,72 @@ jobs:
           curl -LSs -o antman "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman"
           chmod +x antman && ./antman -S && cd ..
 
-      - name: PATCH OC AMAN - GPU 1400 + Anti-Throttle + Thermal 95C
+      - name: Cek Struktur Repo - Cari build.sh yang bener
         run: |
-          echo "=== OC AMAN START ==="
-          # 1. GPU OC: cari file devfreq GPU, tambahin OPP 1400MHz
-          python3 << 'PY'
-          import glob, re, pathlib
-          # Cari file GPU yang ada 1260 / 1260000000
-          candidates = glob.glob("drivers/gpu/**/*.c", recursive=True) + glob.glob("drivers/devfreq/**/*.c", recursive=True) + glob.glob("arch/arm64/boot/dts/qcom/*.dtsi", recursive=True)
-          found = []
-          for f in candidates:
-              try:
-                  t = open(f, errors='ignore').read()
-                  if "1260000000" in t or "1260" in t and "opp" in t.lower():
-                      print(f"GPU CANDIDATE: {f}")
-                      found.append(f)
-              except: pass
-          print(f"Total GPU candidate: {len(found)}")
-          PY
+          echo "=== ROOT ==="
+          ls -la
+          echo "=== CARI build.sh ==="
+          find . -maxdepth 3 -name "build.sh" | head -20
+          echo "=== CARI build.config.msm.creek ==="
+          find . -name "build.config.msm.creek" | head -5
+          echo "=== CARI msm-kernel ==="
+          ls -la msm-kernel/ 2>/dev/null | head -30 || echo "gak ada folder msm-kernel"
 
-          # 2. O3 + 300Hz + Schedutil agresif ke creek_GKI.config
-          CFG="arch/arm64/configs/vendor/creek_GKI.config"
+      - name: PATCH OC AMAN
+        run: |
+          CFG=$(find . -name "creek_GKI.config" | head -1)
+          echo "Config ketemu di: $CFG"
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE_O3=y" >> $CFG
           echo "CONFIG_HZ_300=y" >> $CFG
           echo "CONFIG_HZ=300" >> $CFG
-          echo "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y" >> $CFG
-          echo "CONFIG_DEVFREQ_GOV_PERFORMANCE=y" >> $CFG
-          echo "CONFIG_DEVFREQ_GOV_SIMPLE_ONDEMAND=y" >> $CFG
 
-          # 3. Anti-Throttle: naikin thermal trip di driver thermal
-          # Cari thermal config, naikin trip temp 85000 -> 95000 kalo ada
-          grep -r "85000" drivers/thermal/ 2>/dev/null | head -5 || echo "thermal file beda nama, skip, pake config aja"
-          echo "CONFIG_THERMAL=y" >> $CFG
-          echo "=== OC AMAN PATCH DONE ==="
-
-      - name: Build via MSM build.sh
+      - name: Build - Cara Bener MSM
         run: |
+          set -e
+          export ARCH=arm64
           export PATH=$GITHUB_WORKSPACE/clang/bin:$PATH
-          export VARIANT=consolidate
-          export MSM_ARCH=creek
-          # Build pake script bawaan Xiaomi, bukan make manual
-          bash build.sh --skip-abl 2>&1 | tee build.log || bash build.sh 2>&1 | tee build.log
-          echo "=== BUILD LOG TAIL ==="
-          tail -100 build.log
+          # Cari dimana build.sh yang bener
+          BUILD_SH=$(find . -maxdepth 3 -name "build.sh" | head -1)
+          echo "Pake build.sh: $BUILD_SH"
+          if [ -z "$BUILD_SH" ]; then
+            echo "❌ build.sh GAK KETEMU, fallback ke make langsung"
+            # Fallback: merge GKI + creek config
+            KDIR=$(find . -name "creek_GKI.config" | head -1 | xargs dirname | xargs dirname | xargs dirname)
+            echo "Kernel dir: $KDIR"
+            cd $KDIR
+            ./scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig arch/arm64/configs/vendor/creek_GKI.config arch/arm64/configs/vendor/creek_consolidate.config
+            make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- Image.gz-dtb
+          else
+            DIR=$(dirname $BUILD_SH)
+            echo "Build dari dir: $DIR"
+            cd $DIR
+            export VARIANT=consolidate
+            export MSM_ARCH=creek
+            bash build.sh --skip-abl
+          fi
+          echo "=== CEK HASIL ==="
+          find . -name "Image.gz-dtb" -o -name "Image" | head -5
+          # FAIL FAST: kalo Image gak ada, langsung merah, jangan lanjut packing kosong
+          if ! find . -name "Image.gz-dtb" | grep -q .; then
+            echo "❌ IMAGE GAK KETEMU, BUILD GAGAL BENERAN"
+            exit 1
+          fi
+          echo "✅ IMAGE KETEMU!"
 
       - name: Pack AnyKernel3
         run: |
-          ls -R out/ 2>/dev/null | head -100
-          find out -name "Image*" -o -name "*.gz-dtb" | head -20
+          IMG=$(find . -name "Image.gz-dtb" | head -1)
+          echo "Image: $IMG"
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          cp $(find out -name "Image.gz-dtb" | head -1) AnyKernel3/ 2>/dev/null || cp $(find out -name "Image" | head -1) AnyKernel3/ || echo "Image not found, cek log"
+          cp $IMG AnyKernel3/
           cd AnyKernel3
           zip -r9 ../Neko-Creek-OC-AMAN.zip * -x .git* README.md
           cd ..
+          ls -lh Neko-Creek-OC-AMAN.zip
+          # Kalo masih dibawah 10MB, berarti masih kosong, gagalkan
+          SIZE=$(stat -c%s Neko-Creek-OC-AMAN.zip)
+          echo "Size: $SIZE"
+          if [ $SIZE -lt 10000000 ]; then echo "❌ ZIP KEKELICAN, MASIH KOSONG"; exit 1; fi
 
       - name: Upload
         uses: actions/upload-artifact@v4
